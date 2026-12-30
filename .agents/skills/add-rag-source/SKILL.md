@@ -7,7 +7,7 @@ description: Add and register a source or retriever in the generated RAG archite
 
 Use this skill when adding a data source, ingestion path, or retrieval implementation.
 
-1. Read [the generated app architecture](../../../docs/ARCHITECTURE.md), especially the RAG, repository, and embedding rules.
+1. Read the target application's architecture guide and relevant package modules, especially the RAG, repository, and embedding rules.
 2. Define the source's input, document text, and metadata contract. Preserve useful provenance such as source ID, location, and timestamps; validate incoming data and set upload or size limits where relevant.
 3. Add ingestion and/or retriever code in its own module under `src/<package>/rag/`. Keep database access in `repositories/`; RAG code must use repository interfaces rather than SQL.
 4. Register the retriever in the registry in `rag/`. Keep source-specific behavior behind that registration boundary.

@@ -7,7 +7,7 @@ description: Create repeatable evaluations for an agent, retriever, or other AI 
 
 Use this skill when measuring the quality or behavior of an AI component across examples.
 
-1. Read [the generated app architecture](../../../docs/ARCHITECTURE.md) and identify the component boundary and expected behavior to evaluate.
+1. Read the target application's architecture guide and identify the component boundary and expected behavior to evaluate.
 2. Keep ordinary tests deterministic: test schemas, routing, tool behavior, and known component outputs with fakes or fixed fixtures. Do not require live API calls or credentials in the normal test suite.
 3. Put a small, versioned evaluation dataset under `evals/`. Include representative inputs, expected properties or references, and relevant metadata. Exclude secrets and unnecessary personal data.
 4. Choose a small set of task-relevant metrics before running the evaluation. Prefer checks with clear interpretation, such as exact/structured correctness, retrieval relevance or recall, and groundedness against supplied context.

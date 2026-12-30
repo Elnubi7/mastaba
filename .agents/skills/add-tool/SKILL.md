@@ -7,7 +7,7 @@ description: Add a narrowly scoped capability for an agent and register it safel
 
 Use this skill when adding or changing a capability that an agent can invoke.
 
-1. Read [the generated app architecture](../../../docs/ARCHITECTURE.md), especially dependency direction and security.
+1. Read the target application's architecture guide and relevant package modules, especially dependency direction and security.
 2. Add the tool in its own module under `src/<package>/tools/`. Keep it narrow: validate arguments, perform one operation, and return a structured result.
 3. Put the tool in the registry in `tools/`. Keep agent construction and general orchestration in `agents/`.
 4. If the tool needs application behavior or database access, call an appropriate service or repository interface. Repositories own all database access. Ensure the chosen call path never invokes an agent, so it cannot form a dependency cycle.

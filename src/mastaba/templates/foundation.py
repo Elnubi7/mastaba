@@ -21,6 +21,9 @@ dependencies = [
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.7,<3",
     "python-dotenv>=1.0,<2",
+    "langchain-core>=1,<2",
+    "langchain-ollama>=1,<2",
+    "langchain-openai>=1,<2",
     "sqlalchemy>=2.0,<3",
     "uvicorn>=0.34,<1",
 ]
@@ -56,6 +59,15 @@ API_KEY=replace-this-with-a-private-random-value-of-at-least-32-chars
 DATABASE_URL=postgresql+psycopg://mastaba:local-dev-password@localhost:5432/mastaba
 MAX_REQUEST_BYTES=1048576
 LOG_LEVEL=INFO
+LLM_PROVIDER=ollama
+LLM_MODEL=llama3.2
+LLM_TIMEOUT_SECONDS=30
+LLM_MAX_RETRIES=2
+OLLAMA_BASE_URL=http://localhost:11434
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIMENSION=768
+# Required only when LLM_PROVIDER=openai.
+OPENAI_API_KEY=
 
 # Local development values consumed by Docker Compose.
 POSTGRES_DB=mastaba
@@ -102,7 +114,10 @@ cp .env.example .env
 
 Edit .env and replace API_KEY with a private random value of at least 32
 characters. Keep .env out of version control. The database URL and Compose
-credentials in the example are for local development only.
+credentials in the example are for local development only. The generated AI
+interface defaults to Ollama; set LLM_PROVIDER=openai and OPENAI_API_KEY to use
+OpenAI. Set LLM_MODEL and EMBEDDING_MODEL to models available from the selected
+provider. Keep the embedding model and dimension stable for an existing index.
 
 ## Start the database and application
 
@@ -442,6 +457,14 @@ class Settings(BaseSettings):
     database_url: SecretStr
     max_request_bytes: int = 1_048_576
     log_level: str = "INFO"
+    llm_provider: str = "ollama"
+    llm_model: str = "llama3.2"
+    llm_timeout_seconds: float = 30
+    llm_max_retries: int = 2
+    openai_api_key: SecretStr | None = None
+    ollama_base_url: str = "http://localhost:11434"
+    embedding_model: str = "nomic-embed-text"
+    embedding_dimension: int = 768
 
     @field_validator("api_key")
     @classmethod
@@ -474,6 +497,35 @@ class Settings(BaseSettings):
         if normalized not in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}:
             raise ValueError("LOG_LEVEL must be a standard Python logging level")
         return normalized
+
+    @field_validator("llm_provider")
+    @classmethod
+    def validate_llm_provider(cls, value: str) -> str:
+        normalized = value.lower()
+        if normalized not in {"openai", "ollama"}:
+            raise ValueError("LLM_PROVIDER must be 'openai' or 'ollama'")
+        return normalized
+
+    @field_validator("llm_timeout_seconds")
+    @classmethod
+    def validate_llm_timeout(cls, value: float) -> float:
+        if not 0 < value <= 300:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be between 0 and 300")
+        return value
+
+    @field_validator("llm_max_retries")
+    @classmethod
+    def validate_llm_retries(cls, value: int) -> int:
+        if not 0 <= value <= 5:
+            raise ValueError("LLM_MAX_RETRIES must be between 0 and 5")
+        return value
+
+    @field_validator("embedding_dimension")
+    @classmethod
+    def validate_embedding_dimension(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("EMBEDDING_DIMENSION must be greater than zero")
+        return value
 
 
 @lru_cache(maxsize=1)
@@ -556,7 +608,306 @@ async def require_api_key(
 ''',
     "src/@PACKAGE@/llm/__init__.py": '''"""Shared model interface foundation."""
 ''',
+    "src/@PACKAGE@/llm/contracts.py": '''"""Shared chat and embedding contracts."""
+
+from typing import Literal, Protocol, TypeVar
+
+from pydantic import BaseModel, ConfigDict
+
+Role = Literal["system", "user", "assistant"]
+OutputT = TypeVar("OutputT", bound=BaseModel)
+
+
+class ChatMessage(BaseModel):
+    """A normalized chat message."""
+
+    model_config = ConfigDict(frozen=True)
+
+    role: Role
+    content: str
+
+
+class ChatRequest(BaseModel):
+    """Input accepted by every chat provider."""
+
+    model_config = ConfigDict(frozen=True)
+
+    messages: tuple[ChatMessage, ...]
+
+
+class ChatResponse(BaseModel):
+    """Normalized chat result."""
+
+    model_config = ConfigDict(frozen=True)
+
+    content: str
+    model: str
+    provider: str
+
+
+class ChatClient(Protocol):
+    """Synchronous provider-independent chat interface."""
+
+    def complete(self, request: ChatRequest) -> ChatResponse: ...
+
+    def complete_structured(
+        self, request: ChatRequest, schema: type[OutputT]
+    ) -> OutputT: ...
+
+
+class EmbeddingsClient(Protocol):
+    """Provider-independent embeddings interface with explicit index metadata."""
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def dimension(self) -> int: ...
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+    def embed_query(self, text: str) -> list[float]: ...
+''',
+    "src/@PACKAGE@/llm/registry.py": '''"""LLM and embedding provider registry."""
+
+from functools import lru_cache
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from @PACKAGE@.core.config import Settings, get_settings
+from @PACKAGE@.llm.contracts import ChatRequest, ChatResponse, OutputT
+from @PACKAGE@.llm.providers.ollama import create_chat_model as create_ollama_chat
+from @PACKAGE@.llm.providers.ollama import (
+    create_embeddings_model as create_ollama_embeddings,
+)
+from @PACKAGE@.llm.providers.openai import create_chat_model as create_openai_chat
+from @PACKAGE@.llm.providers.openai import (
+    create_embeddings_model as create_openai_embeddings,
+)
+from @PACKAGE@.llm.registry_errors import ModelConfigurationError
+
+
+class LangChainChatClient:
+    """Adapt a LangChain chat model to Mastaba's common request/response schema."""
+
+    def __init__(self, provider: str, model_name: str, model) -> None:
+        self.provider = provider
+        self.model_name = model_name
+        self.model = model
+
+    @staticmethod
+    def _messages(request: ChatRequest):
+        message_types = {
+            "system": SystemMessage,
+            "user": HumanMessage,
+            "assistant": AIMessage,
+        }
+        return [
+            message_types[item.role](content=item.content) for item in request.messages
+        ]
+
+    def complete(self, request: ChatRequest) -> ChatResponse:
+        result = self.model.invoke(self._messages(request))
+        if not isinstance(result.content, str):
+            raise ValueError("The configured model returned non-text content")
+        return ChatResponse(
+            content=result.content,
+            model=self.model_name,
+            provider=self.provider,
+        )
+
+    def complete_structured(
+        self, request: ChatRequest, schema: type[OutputT]
+    ) -> OutputT:
+        result = self.model.with_structured_output(schema).invoke(
+            self._messages(request)
+        )
+        if isinstance(result, schema):
+            return result
+        return schema.model_validate(result)
+
+
+def _build_chat_client(settings: Settings) -> LangChainChatClient:
+    chat_registry = {
+        "openai": create_openai_chat,
+        "ollama": create_ollama_chat,
+    }
+    try:
+        model = chat_registry[settings.llm_provider](settings)
+    except KeyError as error:
+        raise ModelConfigurationError(
+            f"Unsupported LLM provider: {settings.llm_provider}"
+        ) from error
+    return LangChainChatClient(settings.llm_provider, settings.llm_model, model)
+
+
+@lru_cache(maxsize=1)
+def get_chat_client() -> LangChainChatClient:
+    """Build the configured chat client once per process."""
+    return _build_chat_client(get_settings())
+
+
+def create_chat_client(settings: Settings) -> LangChainChatClient:
+    """Build a client for explicit settings, useful for isolated applications."""
+    return _build_chat_client(settings)
+
+
+def create_embeddings_client(settings: Settings):
+    """Create provider embeddings and report the configured index contract."""
+    from @PACKAGE@.llm.embeddings import ConfiguredEmbeddings
+
+    embeddings_registry = {
+        "openai": create_openai_embeddings,
+        "ollama": create_ollama_embeddings,
+    }
+    try:
+        model = embeddings_registry[settings.llm_provider](settings)
+    except KeyError as error:
+        raise ModelConfigurationError(
+            f"Unsupported embeddings provider: {settings.llm_provider}"
+        ) from error
+    return ConfiguredEmbeddings(
+        provider=settings.llm_provider,
+        model_name=settings.embedding_model,
+        dimension=settings.embedding_dimension,
+        model=model,
+    )
+''',
+    "src/@PACKAGE@/llm/providers/__init__.py": '''"""Registered provider modules."""
+''',
+    "src/@PACKAGE@/llm/providers/openai.py": '''"""OpenAI model adapters."""
+
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+
+from @PACKAGE@.core.config import Settings
+from @PACKAGE@.llm.registry_errors import ModelConfigurationError
+
+
+def _api_key(settings: Settings) -> str:
+    if settings.openai_api_key is None:
+        raise ModelConfigurationError(
+            "OPENAI_API_KEY is required when LLM_PROVIDER=openai"
+        )
+    return settings.openai_api_key.get_secret_value()
+
+
+def create_chat_model(settings: Settings) -> ChatOpenAI:
+    return ChatOpenAI(
+        model=settings.llm_model,
+        api_key=_api_key(settings),
+        timeout=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
+    )
+
+
+def create_embeddings_model(settings: Settings) -> OpenAIEmbeddings:
+    return OpenAIEmbeddings(
+        model=settings.embedding_model,
+        dimensions=settings.embedding_dimension,
+        api_key=_api_key(settings),
+        request_timeout=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
+    )
+''',
+    "src/@PACKAGE@/llm/providers/ollama.py": '''"""Ollama model adapters."""
+
+from langchain_ollama import ChatOllama, OllamaEmbeddings
+
+from @PACKAGE@.core.config import Settings
+
+
+def create_chat_model(settings: Settings) -> ChatOllama:
+    return ChatOllama(
+        model=settings.llm_model,
+        base_url=settings.ollama_base_url,
+        client_kwargs={"timeout": settings.llm_timeout_seconds},
+    )
+
+
+def create_embeddings_model(settings: Settings) -> OllamaEmbeddings:
+    return OllamaEmbeddings(
+        model=settings.embedding_model,
+        base_url=settings.ollama_base_url,
+        dimensions=settings.embedding_dimension,
+        client_kwargs={"timeout": settings.llm_timeout_seconds},
+    )
+''',
+    "src/@PACKAGE@/llm/registry_errors.py": '''"""LLM configuration error type."""
+
+
+class ModelConfigurationError(ValueError):
+    """Raised when provider configuration is incomplete or unsupported."""
+''',
+    "src/@PACKAGE@/llm/embeddings.py": '''"""Configured embeddings adapter."""
+
+
+class ConfiguredEmbeddings:
+    """Wrap a LangChain embedding implementation behind a common interface."""
+
+    def __init__(self, provider: str, model_name: str, dimension: int, model) -> None:
+        self.provider = provider
+        self._model = model
+        self._model_name = model_name
+        self._dimension = dimension
+
+    @property
+    def model(self) -> str:
+        return self._model_name
+
+    @property
+    def dimension(self) -> int:
+        return self._dimension
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        vectors = self._model.embed_documents(texts)
+        if any(len(vector) != self.dimension for vector in vectors):
+            raise ValueError("Embedding dimension mismatch")
+        return vectors
+
+    def embed_query(self, text: str) -> list[float]:
+        vector = self._model.embed_query(text)
+        if len(vector) != self.dimension:
+            raise ValueError("Embedding dimension mismatch")
+        return vector
+''',
     "src/@PACKAGE@/prompts/__init__.py": '''"""Prompt package foundation."""
+''',
+    "src/@PACKAGE@/prompts/definitions.py": '''"""Versioned prompt definitions."""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PromptDefinition(BaseModel):
+    """A named, versioned system prompt."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    version: int = Field(ge=1)
+    template: str = Field(min_length=1)
+
+    def render(self, **values: str) -> str:
+        try:
+            return self.template.format_map(values)
+        except KeyError as error:
+            raise ValueError(f"Missing prompt value: {error.args[0]}") from error
+
+
+PROMPTS = {
+    "assistant.v1": PromptDefinition(
+        name="assistant",
+        version=1,
+        template="Answer clearly using only the supplied context: {context}",
+    )
+}
+
+
+def get_prompt(key: str) -> PromptDefinition:
+    """Return a registered prompt or raise a useful lookup error."""
+    try:
+        return PROMPTS[key]
+    except KeyError as error:
+        raise ValueError(f"Unknown prompt: {key}") from error
 ''',
     "src/@PACKAGE@/core/observability.py": '''"""Optional observability hook."""
 
@@ -779,6 +1130,160 @@ def test_configured_hook_receives_event_name() -> None:
         assert events == ["test.event"]
     finally:
         set_observability_hook(None)
+''',
+    "tests/test_llm.py": '''"""LLM provider adapters use deterministic fakes."""
+
+from langchain_core.messages import AIMessage
+from pydantic import BaseModel
+
+from @PACKAGE@.core.config import Settings
+from @PACKAGE@.llm.contracts import ChatMessage, ChatRequest
+from @PACKAGE@.llm.embeddings import ConfiguredEmbeddings
+from @PACKAGE@.llm.registry import (
+    LangChainChatClient,
+    ModelConfigurationError,
+    _build_chat_client,
+)
+
+
+class Answer(BaseModel):
+    value: str
+
+
+class FakeModel:
+    def invoke(self, messages):
+        assert messages[0].content == "Say hello"
+        return AIMessage(content="hello")
+
+    def with_structured_output(self, schema):
+        return FakeStructuredModel()
+
+
+class FakeStructuredModel:
+    def invoke(self, messages):
+        return {"value": "hello"}
+
+
+class FakeEmbeddings:
+    def embed_documents(self, texts):
+        return [[0.1, 0.2] for _ in texts]
+
+    def embed_query(self, text):
+        return [0.1, 0.2]
+
+
+def test_chat_contract_normalizes_provider_response() -> None:
+    client = LangChainChatClient("fake", "fake-model", FakeModel())
+    request = ChatRequest(messages=(ChatMessage(role="user", content="Say hello"),))
+
+    response = client.complete(request)
+
+    assert response.model_dump() == {
+        "content": "hello",
+        "model": "fake-model",
+        "provider": "fake",
+    }
+
+
+def test_chat_contract_supports_validated_structured_output() -> None:
+    client = LangChainChatClient("fake", "fake-model", FakeModel())
+    request = ChatRequest(messages=(ChatMessage(role="user", content="Say hello"),))
+
+    assert client.complete_structured(request, Answer) == Answer(value="hello")
+
+
+def test_openai_requires_environment_api_key() -> None:
+    settings = Settings(
+        _env_file=None,
+        API_KEY="test-api-key-with-at-least-32-characters",
+        DATABASE_URL="postgresql+psycopg://test:test@localhost:5432/test_db",
+        LLM_PROVIDER="openai",
+        OPENAI_API_KEY=None,
+    )
+
+    try:
+        _build_chat_client(settings)
+    except ModelConfigurationError as error:
+        assert "OPENAI_API_KEY" in str(error)
+    else:
+        raise AssertionError("OpenAI configuration without a key must fail")
+
+
+def test_ollama_provider_constructs_without_network_access() -> None:
+    settings = Settings(
+        _env_file=None,
+        API_KEY="test-api-key-with-at-least-32-characters",
+        DATABASE_URL="postgresql+psycopg://test:test@localhost:5432/test_db",
+        LLM_PROVIDER="ollama",
+        LLM_MODEL="test-model",
+    )
+
+    client = _build_chat_client(settings)
+
+    assert client.provider == "ollama"
+    assert client.model_name == "test-model"
+
+
+def test_openai_provider_constructs_without_network_access() -> None:
+    settings = Settings(
+        _env_file=None,
+        API_KEY="test-api-key-with-at-least-32-characters",
+        DATABASE_URL="postgresql+psycopg://test:test@localhost:5432/test_db",
+        LLM_PROVIDER="openai",
+        LLM_MODEL="test-model",
+        OPENAI_API_KEY="test-key-not-used-for-network",
+    )
+
+    client = _build_chat_client(settings)
+
+    assert client.provider == "openai"
+    assert client.model_name == "test-model"
+
+
+def test_embeddings_expose_and_enforce_configured_dimension() -> None:
+    client = ConfiguredEmbeddings("fake", "fake-embeddings", 2, FakeEmbeddings())
+
+    assert client.model == "fake-embeddings"
+    assert client.dimension == 2
+    assert client.embed_query("hello") == [0.1, 0.2]
+
+
+def test_embeddings_reject_dimension_mismatch() -> None:
+    client = ConfiguredEmbeddings("fake", "fake-embeddings", 3, FakeEmbeddings())
+
+    try:
+        client.embed_query("hello")
+    except ValueError as error:
+        assert "dimension" in str(error)
+    else:
+        raise AssertionError("An incompatible vector must be rejected")
+''',
+    "tests/test_prompts.py": '''"""Prompt registry validates versions and variables."""
+
+import pytest
+
+from @PACKAGE@.prompts.definitions import get_prompt
+
+
+def test_registered_prompt_renders_context() -> None:
+    prompt = get_prompt("assistant.v1")
+
+    assert prompt.version == 1
+    assert prompt.render(context="fixed test context") == (
+        "Answer clearly using only the supplied context: fixed test context"
+    )
+
+
+def test_prompt_reports_missing_variables() -> None:
+    prompt = get_prompt("assistant.v1")
+
+    with pytest.raises(ValueError, match="Missing prompt value: context"):
+        prompt.render()
+
+
+def test_prompt_reports_unknown_key() -> None:
+    with pytest.raises(ValueError, match="Unknown prompt"):
+        get_prompt("missing.v1")
 ''',
     "tests/test_architecture.py": '''"""Layer import rules are checked."""
 

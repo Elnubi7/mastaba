@@ -37,7 +37,14 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "src/my_ai_project/core/observability.py",
         "src/my_ai_project/core/security.py",
         "src/my_ai_project/llm/__init__.py",
+        "src/my_ai_project/llm/contracts.py",
+        "src/my_ai_project/llm/embeddings.py",
+        "src/my_ai_project/llm/registry.py",
+        "src/my_ai_project/llm/providers/openai.py",
+        "src/my_ai_project/llm/providers/ollama.py",
+        "src/my_ai_project/llm/providers/__init__.py",
         "src/my_ai_project/prompts/__init__.py",
+        "src/my_ai_project/prompts/definitions.py",
         "src/my_ai_project/rag/__init__.py",
         "src/my_ai_project/repositories/__init__.py",
         "src/my_ai_project/schemas/health.py",
@@ -48,6 +55,8 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "tests/test_config.py",
         "tests/test_database.py",
         "tests/test_observability.py",
+        "tests/test_llm.py",
+        "tests/test_prompts.py",
     }
     assert expected_files <= {
         path.relative_to(destination).as_posix()

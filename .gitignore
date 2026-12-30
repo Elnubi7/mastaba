@@ -6,3 +6,7 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+PLAN.md
+AGENTS.md
+docs/ARCHITECTURE.md
+.env

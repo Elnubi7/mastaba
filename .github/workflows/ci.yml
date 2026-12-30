@@ -33,19 +33,6 @@ jobs:
       - name: Install project and development dependencies
         run: uv sync --all-groups
 
-      - name: Diagnose Python and resolved dependencies
-        if: always()
-        continue-on-error: true
-        run: |
-          python --version
-          uv --version
-          uv pip show typer click rich
-
-      - name: Diagnose imported CLI and root help output
-        if: always()
-        continue-on-error: true
-        run: uv run python -c "import importlib, importlib.metadata as metadata, importlib.util, sys; import mastaba, typer; from mastaba.cli import app; from typer.main import get_command; from typer.testing import CliRunner; rich_spec = importlib.util.find_spec('rich'); vendored_click_spec = importlib.util.find_spec('typer._click'); click_module = importlib.import_module('typer._click') if vendored_click_spec else importlib.import_module('click'); click_version = next((line.rsplit('/', 1)[-1] for line in (click_module.__doc__ or '').splitlines() if 'Click:' in line), 'vendored version unknown') if vendored_click_spec else metadata.version('click'); print('python:', sys.version); print('executable:', sys.executable); print('mastaba:', mastaba.__file__, mastaba.__version__); print('typer:', typer.__file__, metadata.version('typer')); print('rich:', rich_spec.origin if rich_spec else 'not installed', metadata.version('rich') if rich_spec else 'not installed'); print('click version:', click_version); print('click module:', click_module.__file__); command = get_command(app); print('root parameters:', [(parameter.name, getattr(parameter, 'opts', None), getattr(parameter, 'secondary_opts', None), repr(getattr(parameter, 'type', None)), getattr(parameter, 'default', None), getattr(parameter, 'required', None), getattr(parameter, 'is_flag', None), getattr(parameter, 'flag_value', None), getattr(parameter, 'is_eager', None), getattr(parameter, 'hidden', None), getattr(parameter, 'help', None)) for parameter in command.params]); result = CliRunner().invoke(app, ['--help']); print('help exit code:', result.exit_code); print('help exception:', repr(result.exception)); print('help output repr:', repr(result.output))"
-
       - name: Run tests
         run: uv run pytest
 
