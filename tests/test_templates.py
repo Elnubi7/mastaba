@@ -34,6 +34,12 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "src/my_ai_project/api/main.py",
         "src/my_ai_project/api/dependencies.py",
         "src/my_ai_project/api/routes/health.py",
+        "src/my_ai_project/agents/__init__.py",
+        "src/my_ai_project/agents/config.py",
+        "src/my_ai_project/agents/contracts.py",
+        "src/my_ai_project/agents/errors.py",
+        "src/my_ai_project/agents/example.py",
+        "src/my_ai_project/agents/runner.py",
         "src/my_ai_project/core/config.py",
         "src/my_ai_project/core/database.py",
         "src/my_ai_project/core/observability.py",
@@ -58,6 +64,11 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "src/my_ai_project/services/health.py",
         "src/my_ai_project/services/knowledge.py",
         "src/my_ai_project/tools/__init__.py",
+        "src/my_ai_project/tools/builtins.py",
+        "src/my_ai_project/tools/errors.py",
+        "src/my_ai_project/tools/registry.py",
+        "src/my_ai_project/tools/text_stats.py",
+        "examples/run_agent.py",
         "tests/test_api.py",
         "tests/test_architecture.py",
         "tests/test_config.py",
@@ -66,6 +77,8 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "tests/test_llm.py",
         "tests/test_prompts.py",
         "tests/test_rag.py",
+        "tests/test_agent.py",
+        "tests/test_tools.py",
     }
     assert expected_files <= {
         path.relative_to(destination).as_posix()
