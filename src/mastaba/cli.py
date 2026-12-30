@@ -56,7 +56,7 @@ def init(
         ),
     ] = None,
 ) -> None:
-    """Initialize a minimal Mastaba project."""
+    """Initialize a Mastaba application foundation."""
     try:
         project_path = initialize_project(name, destination)
     except ProjectNameError as error:

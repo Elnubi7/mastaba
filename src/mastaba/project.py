@@ -4,7 +4,7 @@ import keyword
 import re
 from pathlib import Path
 
-from mastaba.templates.minimal import project_files
+from mastaba.templates.foundation import project_files
 
 _PROJECT_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 _WINDOWS_RESERVED_NAMES = {
@@ -42,7 +42,7 @@ def validate_project_name(name: str) -> str:
 
 
 def initialize_project(name: str, destination: Path | None = None) -> Path:
-    """Create a minimal project without replacing existing data."""
+    """Create a generated application without replacing existing data."""
     package_name = validate_project_name(name)
     target = Path(destination) if destination is not None else Path.cwd() / name
     target = target.expanduser()
