@@ -97,7 +97,7 @@ def test_generated_text_uses_lf_line_endings(tmp_path: Path) -> None:
 
 
 def test_help_shows_commands() -> None:
-    result = runner.invoke(app, ["--help"])
+    result = runner.invoke(app, ["--help"], color=False)
 
     assert result.exit_code == 0
     assert "init" in result.output
