@@ -12,7 +12,7 @@ def project_files(name: str, package_name: str) -> dict[str, str]:
             f'name = "{name}"\n'
             'version = "0.1.0"\n'
             'requires-python = ">=3.11"\n'
-            'dependencies = []\n\n'
+            "dependencies = []\n\n"
             "[tool.hatch.build.targets.wheel]\n"
             f'packages = ["src/{package_name}"]\n'
         ),
