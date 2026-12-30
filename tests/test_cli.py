@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -97,11 +98,12 @@ def test_generated_text_uses_lf_line_endings(tmp_path: Path) -> None:
 
 
 def test_help_shows_commands() -> None:
-    result = runner.invoke(app, ["--help"], color=False)
+    result = runner.invoke(app, ["--help"])
+    normalized_output = re.sub(r"\x1B(?:\[[0-?]*[ -/]*[@-~]|[@-_])", "", result.output)
 
     assert result.exit_code == 0
-    assert "init" in result.output
-    assert "--version" in result.output
+    assert "init" in normalized_output
+    assert "--version" in normalized_output
 
 
 def test_version_option() -> None:
