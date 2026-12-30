@@ -27,10 +27,12 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "alembic/env.py",
         "alembic/script.py.mako",
         "alembic/versions/0001_enable_pgvector.py",
+        "alembic/versions/0002_document_chunks.py",
         "compose.yaml",
         "evals/README.md",
         "pyproject.toml",
         "src/my_ai_project/api/main.py",
+        "src/my_ai_project/api/dependencies.py",
         "src/my_ai_project/api/routes/health.py",
         "src/my_ai_project/core/config.py",
         "src/my_ai_project/core/database.py",
@@ -46,9 +48,15 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "src/my_ai_project/prompts/__init__.py",
         "src/my_ai_project/prompts/definitions.py",
         "src/my_ai_project/rag/__init__.py",
+        "src/my_ai_project/rag/contracts.py",
+        "src/my_ai_project/rag/postgres.py",
+        "src/my_ai_project/rag/registry.py",
         "src/my_ai_project/repositories/__init__.py",
+        "src/my_ai_project/repositories/documents.py",
+        "src/my_ai_project/schemas/rag.py",
         "src/my_ai_project/schemas/health.py",
         "src/my_ai_project/services/health.py",
+        "src/my_ai_project/services/knowledge.py",
         "src/my_ai_project/tools/__init__.py",
         "tests/test_api.py",
         "tests/test_architecture.py",
@@ -57,6 +65,7 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "tests/test_observability.py",
         "tests/test_llm.py",
         "tests/test_prompts.py",
+        "tests/test_rag.py",
     }
     assert expected_files <= {
         path.relative_to(destination).as_posix()
@@ -74,6 +83,10 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
 
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(destination / "src")
+    environment["API_KEY"] = "test-api-key-with-at-least-32-characters"
+    environment["DATABASE_URL"] = (
+        "postgresql+psycopg://test:test@localhost:5432/test_db"
+    )
     import_check = subprocess.run(
         [
             sys.executable,
@@ -91,6 +104,21 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         check=False,
     )
     assert import_check.returncode == 0, import_check.stdout + import_check.stderr
+
+    migration_check = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head", "--sql"],
+        cwd=destination,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert migration_check.returncode == 0, (
+        migration_check.stdout + migration_check.stderr
+    )
+    assert "CREATE TABLE document_chunks" in migration_check.stdout
 
     generated_tests = subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],

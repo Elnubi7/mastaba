@@ -11,15 +11,11 @@ CLI, generated applications, and agent skills.
   `write-eval` skills.
 - **Phase 2 — CLI and CI:** added the installable `uvx mastaba init` CLI and
   Ubuntu, Windows, and macOS CI jobs.
-
-## In validation
-
-- **Phase 3 — Generated app foundation:** implementation includes a
-  FastAPI/Pydantic app with
-  PostgreSQL/pgvector configuration, Alembic, Compose, default API-key
-  authentication, centralized errors, request-size limits, and generated-app
-  tests. Local validation passes. Cross-platform CI evidence has not yet been
-  independently confirmed, so Windows and macOS support is not claimed.
+- **Phase 3 — Generated app foundation:** added a FastAPI/Pydantic application
+  foundation with PostgreSQL/pgvector configuration, Alembic, Compose, default
+  API-key authentication, centralized errors, request-size limits, and
+  generated-app tests. The generated-project test suite passed the Ubuntu,
+  Windows, and macOS CI matrix in run [52797875284](https://github.com/Elnubi7/mastaba/actions/runs/52797875284).
 
 ## In progress
 
@@ -28,11 +24,15 @@ CLI, generated applications, and agent skills.
 **Purpose:** add provider-independent interfaces and useful AI building blocks
 inside the generated app's existing architecture.
 
-**Current milestone:** the generated app now has shared chat and embeddings
+**Completed milestone:** the generated app now has shared chat and embeddings
 contracts, OpenAI and Ollama provider registrations, structured chat output,
 versioned prompt definitions, bounded provider timeouts/retries, and
-deterministic fake-backed tests. This milestone is validated locally; its
-cross-platform CI evidence is pending.
+deterministic fake-backed tests.
+
+**Current milestone:** establish document and metadata contracts, provider-backed
+embedding ingestion, a registered PostgreSQL/pgvector retriever, and
+deterministic tests without live model calls. Local validation passes; the
+Ubuntu, Windows, and macOS CI run is pending.
 
 **Remaining deliverables:** a LangGraph agent and registered tool; a RAG
 retriever foundation with embedding model and dimension metadata; deterministic
