@@ -6,7 +6,13 @@ from typing import Annotated
 import typer
 
 from mastaba import __version__
-from mastaba.project import DestinationExistsError, ProjectNameError, initialize_project
+from mastaba.components import ComponentError
+from mastaba.project import (
+    DestinationExistsError,
+    ProjectNameError,
+    initialize_project,
+    install_component,
+)
 
 app = typer.Typer(
     name="mastaba",
@@ -55,11 +61,22 @@ def init(
             resolve_path=False,
         ),
     ] = None,
+    component: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--component",
+            "-c",
+            help="Component to include (repeatable); defaults to Core only.",
+        ),
+    ] = None,
 ) -> None:
-    """Initialize a Mastaba application foundation."""
+    """Initialize a project with the selected components and skills."""
     try:
-        project_path = initialize_project(name, destination)
+        project_path = initialize_project(name, destination, component)
     except ProjectNameError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except ComponentError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except DestinationExistsError as error:
@@ -70,3 +87,36 @@ def init(
         raise typer.Exit(code=1) from error
 
     typer.echo(f"Created project {name!r} at {project_path}")
+
+
+@app.command()
+def add(
+    component: Annotated[
+        str,
+        typer.Argument(
+            help="Component to add: llm, prompts, rag, tool-registry, or agent."
+        ),
+    ],
+    project: Annotated[
+        Path | None,
+        typer.Option(
+            "--project",
+            "-p",
+            help="Generated project directory. Defaults to the current directory.",
+        ),
+    ] = None,
+) -> None:
+    """Add a component, its requirements, tests, configuration, and skills."""
+    try:
+        changed = install_component(component, project)
+    except ComponentError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except OSError as error:
+        typer.echo(f"Error: could not add component: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    if changed:
+        typer.echo(f"Added component {component!r} and its declared requirements.")
+    else:
+        typer.echo(f"Component {component!r} is already installed.")

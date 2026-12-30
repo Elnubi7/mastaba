@@ -106,6 +106,13 @@ def test_help_shows_commands() -> None:
     assert "--version" in normalized_output
 
 
+def test_init_help_describes_core_only_default() -> None:
+    result = runner.invoke(app, ["init", "--help"])
+
+    assert result.exit_code == 0
+    assert "defaults to Core only" in result.output
+
+
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
 

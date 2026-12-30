@@ -17,6 +17,7 @@ mastaba = "mastaba.cli:app"
 [dependency-groups]
 dev = [
     "fastapi>=0.115,<1",
+    "hatchling>=1.27",
     "httpx>=0.28,<1",
     "langchain-core>=1,<2",
     "langchain-ollama>=1,<2",
@@ -35,6 +36,12 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mastaba"]
+
+[tool.hatch.build.targets.wheel.force-include]
+".agents/skills" = "mastaba/_skills"
+
+[tool.hatch.build.targets.sdist.force-include]
+".agents/skills" = ".agents/skills"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

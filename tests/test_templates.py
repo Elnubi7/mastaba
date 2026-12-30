@@ -14,11 +14,29 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
     destination = tmp_path / "my-ai-project"
     result = CliRunner().invoke(
         app,
-        ["init", "my-ai-project", "--destination", str(destination)],
+        [
+            "init",
+            "my-ai-project",
+            "--destination",
+            str(destination),
+            *[
+                value
+                for component in (
+                    "core",
+                    "llm",
+                    "prompts",
+                    "rag",
+                    "tool-registry",
+                    "agent",
+                )
+                for value in ("--component", component)
+            ],
+        ],
     )
     assert result.exit_code == 0, result.output
 
     expected_files = {
+        ".mastaba/components.json",
         ".gitattributes",
         ".env.example",
         ".gitignore",
@@ -79,12 +97,21 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "tests/test_rag.py",
         "tests/test_agent.py",
         "tests/test_tools.py",
+        ".agents/skills/add-rag-source/SKILL.md",
+        ".agents/skills/add-tool/SKILL.md",
+        ".agents/skills/api-engineering/SKILL.md",
+        ".agents/skills/backend-engineering/SKILL.md",
+        ".agents/skills/database-engineering/SKILL.md",
+        ".agents/skills/llm-engineering/SKILL.md",
+        ".agents/skills/agent-engineering/SKILL.md",
+        ".agents/skills/testing-quality-engineering/SKILL.md",
     }
     assert expected_files <= {
         path.relative_to(destination).as_posix()
         for path in destination.rglob("*")
         if path.is_file()
     }
+    assert not (destination / ".agents/skills/write-eval").exists()
 
     for generated_file in destination.rglob("*"):
         if generated_file.is_file():

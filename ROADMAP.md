@@ -24,7 +24,7 @@ CLI, generated applications, and agent skills.
 **Purpose:** add provider-independent interfaces and useful AI building blocks
 inside the generated app's existing architecture.
 
-**Completed milestone:** the generated app now has shared chat and embeddings
+**Completed milestone:** the generated app has shared chat and embeddings
 contracts, OpenAI and Ollama provider registrations, structured chat output,
 versioned prompt definitions, bounded provider timeouts/retries, and
 deterministic fake-backed tests.
@@ -34,8 +34,18 @@ embedding ingestion, a registered PostgreSQL/pgvector retriever, and
 deterministic tests without live model calls. The generated-project suite passed
 on Ubuntu, Windows, and macOS in [CI run 52807310705](https://github.com/Elnubi7/mastaba/actions/runs/52807310705).
 
-**Remaining deliverables:** a LangGraph agent and registered tool, a small
-evaluation example, and the existing skills exposed by generated projects.
+**Completed milestone:** a bounded LangGraph agent uses the shared chat
+contract and an explicit, schema-validated tool registry. Its example and
+deterministic tests are included in generated projects.
+
+**Engineering Skills Exposure (implemented locally; cross-platform CI pending):**
+the component registry associates generated files, tests, dependencies,
+environment keys, migrations, and skills. Component selection and in-place
+addition expose a deduplicated skill set and preserve conflicting user files.
+
+**Remaining deliverable:** a small evaluation example. Skills integration must
+pass the existing Ubuntu, Windows, and macOS CI matrix before cross-platform
+support for this milestone is claimed.
 
 **Acceptance:** providers are selected through the shared interfaces, secrets
 come from environment-backed settings, embedding compatibility is explicit,
