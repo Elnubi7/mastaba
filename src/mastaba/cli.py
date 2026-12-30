@@ -15,7 +15,7 @@ app = typer.Typer(
 )
 
 
-def _show_version(value: bool | None) -> None:
+def _show_version(value: bool) -> None:
     if value:
         typer.echo(__version__)
         raise typer.Exit()
@@ -24,14 +24,15 @@ def _show_version(value: bool | None) -> None:
 @app.callback()
 def root(
     version: Annotated[
-        bool | None,
+        bool,
         typer.Option(
             "--version",
             callback=_show_version,
             is_eager=True,
+            show_default=False,
             help="Show the Mastaba version and exit.",
         ),
-    ] = None,
+    ] = False,
 ) -> None:
     """Mastaba: a foundation for AI engineering projects."""
 
