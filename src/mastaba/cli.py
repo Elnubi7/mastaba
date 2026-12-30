@@ -23,14 +23,16 @@ def _show_version(value: bool) -> None:
 
 @app.callback()
 def root(
-    version: bool = typer.Option(
-        False,
-        "--version",
-        callback=_show_version,
-        is_eager=True,
-        show_default=False,
-        help="Show the Mastaba version and exit.",
-    ),
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_show_version,
+            is_eager=True,
+            show_default=False,
+            help="Show the Mastaba version and exit.",
+        ),
+    ] = False,
 ) -> None:
     """Mastaba: a foundation for AI engineering projects."""
 
