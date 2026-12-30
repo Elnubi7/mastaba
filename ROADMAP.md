@@ -29,15 +29,13 @@ contracts, OpenAI and Ollama provider registrations, structured chat output,
 versioned prompt definitions, bounded provider timeouts/retries, and
 deterministic fake-backed tests.
 
-**Current milestone:** establish document and metadata contracts, provider-backed
+**Completed milestone:** added document and metadata contracts, provider-backed
 embedding ingestion, a registered PostgreSQL/pgvector retriever, and
-deterministic tests without live model calls. Local validation passes; the
-Ubuntu, Windows, and macOS CI run is pending.
+deterministic tests without live model calls. The generated-project suite passed
+on Ubuntu, Windows, and macOS in [CI run 52807310705](https://github.com/Elnubi7/mastaba/actions/runs/52807310705).
 
-**Remaining deliverables:** a LangGraph agent and registered tool; a RAG
-retriever foundation with embedding model and dimension metadata; deterministic
-tests and a small evaluation example; the existing skills exposed by generated
-projects.
+**Remaining deliverables:** a LangGraph agent and registered tool, a small
+evaluation example, and the existing skills exposed by generated projects.
 
 **Acceptance:** providers are selected through the shared interfaces, secrets
 come from environment-backed settings, embedding compatibility is explicit,
