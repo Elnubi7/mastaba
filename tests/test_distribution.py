@@ -37,17 +37,41 @@ def test_wheel_and_sdist_include_skills_and_installed_cli_can_read_them(
     wheel_path = next(artifacts.glob("*.whl"))
     sdist_path = next(artifacts.glob("*.tar.gz"))
     with zipfile.ZipFile(wheel_path) as wheel:
+        wheel_paths = set(wheel.namelist())
         wheel_skills = {
             path.split("/_skills/", 1)[1]
             for path in wheel.namelist()
             if "/_skills/" in path and path.endswith("/SKILL.md")
         }
+        metadata_path = next(
+            path for path in wheel_paths if path.endswith(".dist-info/METADATA")
+        )
+        entry_points_path = next(
+            path for path in wheel_paths if path.endswith(".dist-info/entry_points.txt")
+        )
+        metadata = wheel.read(metadata_path).decode("utf-8")
+        entry_points = wheel.read(entry_points_path).decode("utf-8")
     with tarfile.open(sdist_path) as sdist:
+        sdist_paths = set(sdist.getnames())
         source_skills = {
             path.split("/.agents/skills/", 1)[1]
             for path in sdist.getnames()
             if "/.agents/skills/" in path and path.endswith("/SKILL.md")
         }
+    expected_runtime = {
+        "mastaba/cli.py",
+        "mastaba/components.py",
+        "mastaba/project.py",
+        "mastaba/templates/foundation.py",
+    }
+    assert expected_runtime <= wheel_paths
+    sdist_root = next(iter(sdist_paths)).split("/", 1)[0]
+    expected_sdist_runtime = {f"{sdist_root}/src/{path}" for path in expected_runtime}
+    assert expected_sdist_runtime <= sdist_paths
+    assert not any(path == "scripts" or "/scripts/" in path for path in sdist_paths)
+    assert not any(path.startswith("scripts/") for path in wheel_paths)
+    assert any(path.endswith(".dist-info/licenses/LICENSE") for path in wheel_paths)
+    assert f"{sdist_root}/LICENSE" in sdist_paths
     expected_skills = {
         f"{name}/SKILL.md"
         for name in (
@@ -64,6 +88,27 @@ def test_wheel_and_sdist_include_skills_and_installed_cli_can_read_them(
     }
     assert wheel_skills == expected_skills
     assert source_skills == expected_skills
+
+    internal_paths = (
+        "PLAN.md",
+        "AGENTS.md",
+        "docs/ARCHITECTURE.md",
+        "uv.lock",
+    )
+    for internal_path in internal_paths:
+        assert not any(
+            path == internal_path or path.endswith(f"/{internal_path}")
+            for path in wheel_paths
+        )
+        assert not any(
+            path == internal_path or path.endswith(f"/{internal_path}")
+            for path in sdist_paths
+        )
+    assert "Name: mastaba" in metadata
+    assert "Version: 0.1.0" in metadata
+    assert "Requires-Python: >=3.11" in metadata
+    assert "Requires-Dist: typer<1,>=0.15" in metadata
+    assert "mastaba = mastaba.cli:app" in entry_points
 
     environment_root = tmp_path / "install"
     subprocess.run(
