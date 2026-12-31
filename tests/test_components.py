@@ -92,6 +92,7 @@ def test_registry_maps_real_files_dependencies_and_skills() -> None:
             "backend-engineering",
             "testing-quality-engineering",
         },
+        "evaluation": {"write-eval", "testing-quality-engineering"},
         "rag": {
             "add-rag-source",
             "llm-engineering",
@@ -149,6 +150,9 @@ def test_core_generation_exposes_only_core_files_dependencies_and_skills(
     assert "langgraph" not in names
     assert not (project / "src/core_app/rag").exists()
     assert not (project / "src/core_app/agents").exists()
+    assert not (project / "src/core_app/evaluation").exists()
+    assert not (project / "evals").exists()
+    assert "write-eval" not in skill_paths
     assert "MAX_REQUEST_BYTES=" in (project / ".env.example").read_text(
         encoding="utf-8"
     )
@@ -171,7 +175,416 @@ def test_init_defaults_to_core_only(tmp_path: Path) -> None:
     assert not (project / "src/default_core_app/llm").exists()
     assert not (project / "src/default_core_app/prompts").exists()
     assert not (project / "src/default_core_app/tools").exists()
+    assert not (project / "src/default_core_app/evaluation").exists()
+    assert not (project / "evals").exists()
     assert "langchain-core" not in dependency_names(project)
+
+
+def test_evaluation_installs_without_llm_rag_or_agent(tmp_path: Path) -> None:
+    project = tmp_path / "evaluation-app"
+    initialized = CliRunner().invoke(
+        app,
+        ["init", "evaluation-app", "--destination", str(project)],
+    )
+    assert initialized.exit_code == 0, initialized.output
+
+    added = CliRunner().invoke(app, ["add", "evaluation", "--project", str(project)])
+    assert added.exit_code == 0, added.output
+
+    manifest = read_manifest(project)
+    names = dependency_names(project)
+    skills = [
+        path.parent.name for path in (project / ".agents/skills").glob("*/SKILL.md")
+    ]
+    assert manifest["components"] == ["core", "evaluation"]
+    assert "write-eval" in skills
+    assert skills.count("testing-quality-engineering") == 1
+    assert names.count("pydantic") == 1
+    assert "langchain-core" not in names
+    assert "langgraph" not in names
+    assert not (project / "src/evaluation_app/llm").exists()
+    assert not (project / "src/evaluation_app/rag").exists()
+    assert not (project / "src/evaluation_app/agents").exists()
+    assert (project / "evals/datasets/smoke.json").is_file()
+    assert (project / "evals/experiments/smoke.json").is_file()
+    assert run_generated_tests(project).returncode == 0
+    assert_generated_ruff(project)
+
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(project / "src")
+    example = subprocess.run(
+        [sys.executable, "evals/run_example.py"],
+        cwd=project,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert example.returncode == 0, example.stdout + example.stderr
+    assert json.loads(example.stdout)["summaries"][0]["mean"] == 1.0
+
+    evaluation_import = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import evaluation_app.evaluation; "
+            "assert not any(name.startswith(('langchain', 'langgraph')) "
+            "for name in sys.modules)",
+        ],
+        cwd=project,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert evaluation_import.returncode == 0, (
+        evaluation_import.stdout + evaluation_import.stderr
+    )
+
+    repeated = CliRunner().invoke(app, ["add", "evaluation", "--project", str(project)])
+    assert repeated.exit_code == 0, repeated.output
+    assert "already installed" in repeated.output
+
+    assert install_component("llm", project)
+    skill_names = [
+        path.parent.name for path in (project / ".agents/skills").glob("*/SKILL.md")
+    ]
+    assert skill_names.count("testing-quality-engineering") == 1
+    assert skill_names.count("write-eval") == 1
+    assert "llm-engineering" in skill_names
+
+
+def test_evaluation_can_be_selected_during_initialization(tmp_path: Path) -> None:
+    project = tmp_path / "selected-evaluation"
+    result = CliRunner().invoke(
+        app,
+        [
+            "init",
+            "selected-evaluation",
+            "--destination",
+            str(project),
+            "--component",
+            "evaluation",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert read_manifest(project)["components"] == ["core", "evaluation"]
+    assert (project / "src/selected_evaluation/evaluation/runner.py").is_file()
+    assert (project / ".agents/skills/write-eval/SKILL.md").is_file()
+    package_init = project / "src/selected_evaluation/evaluation/__init__.py"
+    package_source = package_init.read_text(encoding="utf-8")
+    assert "from selected_evaluation.evaluation.experiments import" in package_source
+    assert '"load_experiment"' in package_source
+
+
+def test_evaluation_templates_lint_with_long_package_names(tmp_path: Path) -> None:
+    project = initialize_project(
+        "installed-wheel-evaluation",
+        tmp_path / "installed-wheel-evaluation",
+        ("evaluation",),
+    )
+
+    assert_generated_ruff(project)
+
+
+def test_evaluation_predictor_adapts_existing_llm_rag_and_agent_contracts(
+    tmp_path: Path,
+) -> None:
+    project = initialize_project(
+        "integration-app",
+        tmp_path / "integration-app",
+        ("evaluation", "llm", "rag", "agent"),
+    )
+    integration_test = project / "tests/test_evaluation_integrations.py"
+    integration_test.write_text(
+        """import pytest
+from pydantic import BaseModel
+
+from integration_app.agents.contracts import AgentRequest, AgentResponse
+from integration_app.evaluation.contracts import (
+    EvaluationDataset,
+    EvaluationExample,
+    MetricResult,
+)
+from integration_app.evaluation.errors import EvaluationRunError
+from integration_app.evaluation.evaluators import ExactMatchEvaluator
+from integration_app.evaluation.experiments import ExperimentConfig
+from integration_app.evaluation.runner import EvaluationRunner
+from integration_app.llm.contracts import ChatMessage, ChatRequest, ChatResponse
+from integration_app.schemas.rag import DocumentMetadata, RetrievedDocument
+from integration_app.tools.registry import ToolRegistry
+
+
+DATASET = EvaluationDataset(
+    name="integration",
+    version="1",
+    examples=(
+        EvaluationExample(
+            id="one",
+            input={"prompt": "return mastaba"},
+            expected="mastaba",
+        ),
+    ),
+)
+EXPERIMENT = ExperimentConfig(
+    name="integration", version="1", evaluators=("exact_match",)
+)
+
+
+class FakeChat:
+    def complete(self, request):
+        assert request.messages[-1].content == "return mastaba"
+        return ChatResponse(content="mastaba", model="fake", provider="fake")
+
+    def complete_structured(self, request, schema):
+        assert request.messages[-1].content == "return mastaba"
+        return schema.model_validate({"answer": "mastaba"})
+
+
+class FakeRetriever:
+    def retrieve(self, query, limit=5, metadata_filter=None):
+        assert query == "return mastaba"
+        return [
+            RetrievedDocument(
+                id="00000000-0000-0000-0000-000000000001",
+                text="mastaba",
+                metadata=DocumentMetadata(source="fake"),
+                embedding_model="fake",
+                embedding_dimension=2,
+                score=1.0,
+            )
+        ]
+
+
+class RankedRetriever(FakeRetriever):
+    def retrieve(self, query, limit=5, metadata_filter=None):
+        return [
+            RetrievedDocument(
+                id="00000000-0000-0000-0000-000000000002",
+                text="unrelated",
+                metadata=DocumentMetadata(source="other"),
+                embedding_model="fake",
+                embedding_dimension=2,
+                score=0.9,
+            ),
+            *super().retrieve(query, limit, metadata_filter),
+        ]
+
+
+class FakeAgent:
+    def invoke(self, request):
+        assert request.messages[-1].content == "return mastaba"
+        return AgentResponse(
+            response="mastaba",
+            messages=(
+                ChatMessage(
+                    role="tool",
+                    content="tool output",
+                    name="text_stats",
+                    tool_call_id="call-1",
+                ),
+                ChatMessage(role="assistant", content="mastaba"),
+            ),
+            tool_call_count=1,
+        )
+
+
+class StructuredAnswer(BaseModel):
+    answer: str
+
+
+class EchoInput(BaseModel):
+    text: str
+
+
+def score(predictor):
+    run = EvaluationRunner((ExactMatchEvaluator(),)).run(
+        DATASET, EXPERIMENT, predictor
+    )
+    return run.summaries[0].mean
+
+
+def user_request(example):
+    message = ChatMessage(role="user", content=example.input["prompt"])
+    return ChatRequest(messages=(message,))
+
+
+def test_existing_component_contracts_can_be_wrapped_without_evaluation_coupling():
+    chat = FakeChat()
+    retriever = FakeRetriever()
+    agent = FakeAgent()
+
+    def llm_predictor(example):
+        return chat.complete(user_request(example)).content
+
+    def structured_llm_predictor(example):
+        result = chat.complete_structured(user_request(example), StructuredAnswer)
+        return result.answer
+
+    def rag_predictor(example):
+        return retriever.retrieve(example.input["prompt"])[0].text
+
+    def agent_predictor(example):
+        message = ChatMessage(role="user", content=example.input["prompt"])
+        return agent.invoke(AgentRequest(messages=(message,))).response
+
+    assert score(llm_predictor) == 1.0
+    assert score(structured_llm_predictor) == 1.0
+    assert score(rag_predictor) == 1.0
+    assert score(agent_predictor) == 1.0
+
+    class BrokenChat:
+        def complete(self, request):
+            raise RuntimeError("provider failed")
+
+    with pytest.raises(EvaluationRunError, match="prediction failed"):
+        EvaluationRunner((ExactMatchEvaluator(),)).run(
+            DATASET,
+            EXPERIMENT,
+            lambda example: BrokenChat().complete(user_request(example)).content,
+        )
+
+
+def test_tool_registry_output_can_be_evaluated_through_its_existing_contract():
+    tools = ToolRegistry()
+    tools.register(
+        "echo_text", "Return the supplied text", EchoInput, lambda values: values.text
+    )
+    dataset = EvaluationDataset(
+        name="tool", version="1", examples=DATASET.examples
+    )
+    experiment = ExperimentConfig(
+        name="tool", version="1", evaluators=("exact_match",)
+    )
+    run = EvaluationRunner((ExactMatchEvaluator(),)).run(
+        dataset,
+        experiment,
+        lambda example: tools.execute("echo_text", {"text": example.expected}),
+    )
+    assert run.summaries[0].mean == 1.0
+
+
+def test_retrieval_results_can_be_scored_by_identity_and_rank():
+    retriever = RankedRetriever()
+    dataset = EvaluationDataset(
+        name="retrieval",
+        version="1",
+        examples=(
+            EvaluationExample(
+                id="query",
+                input={"query": "return mastaba"},
+                expected={
+                    "document_ids": [
+                        "00000000-0000-0000-0000-000000000001"
+                    ]
+                },
+            ),
+        ),
+    )
+
+    class ReciprocalRank:
+        name = "reciprocal_rank"
+
+        def evaluate(self, example, output):
+            expected_ids = set(example.expected["document_ids"])
+            ranked_ids = [str(document.id) for document in output[:3]]
+            matched = expected_ids.intersection(ranked_ids)
+            return (
+                MetricResult(
+                    name=self.name,
+                    score=(
+                        1.0 / (ranked_ids.index(next(iter(matched))) + 1)
+                        if matched
+                        else 0.0
+                    ),
+                    details={
+                        "ranked_ids": ranked_ids,
+                        "matched_ids": sorted(matched),
+                        "sources": [document.metadata.source for document in output],
+                    },
+                ),
+            )
+
+    experiment = ExperimentConfig(
+        name="retrieval", version="1", evaluators=("reciprocal_rank",)
+    )
+    runner = EvaluationRunner((ReciprocalRank(),))
+    run = runner.run(
+        dataset,
+        experiment,
+        lambda example: retriever.retrieve(example.input["query"]),
+    )
+    assert run.summaries[0].mean == 0.5
+    assert run.cases[0].metrics[0].details["sources"] == ["other", "fake"]
+
+    empty_run = runner.run(dataset, experiment, lambda _example: [])
+    assert empty_run.summaries[0].mean == 0.0
+
+
+def test_agent_result_metadata_and_failures_cross_the_predictor_boundary():
+    agent = FakeAgent()
+
+    class AgentExecutionEvaluator:
+        name = "agent_execution"
+
+        def evaluate(self, example, output):
+            succeeded = (
+                output.response == example.expected and output.tool_call_count == 1
+            )
+            return (
+                MetricResult(
+                    name=self.name,
+                    score=1.0 if succeeded else 0.0,
+                    details={"tool_call_count": output.tool_call_count},
+                ),
+            )
+
+    dataset = EvaluationDataset(name="agent", version="1", examples=DATASET.examples)
+    experiment = ExperimentConfig(
+        name="agent", version="1", evaluators=("agent_execution",)
+    )
+    run = EvaluationRunner((AgentExecutionEvaluator(),)).run(
+        dataset,
+        experiment,
+        lambda example: agent.invoke(
+            AgentRequest(
+                messages=(
+                    ChatMessage(role="user", content=example.input["prompt"]),
+                )
+            )
+        ),
+    )
+    assert run.summaries[0].mean == 1.0
+    assert run.cases[0].metrics[0].details["tool_call_count"] == 1
+
+    class BrokenAgent:
+        def invoke(self, request):
+            raise RuntimeError("agent failed")
+
+    with pytest.raises(EvaluationRunError, match="prediction failed") as error:
+        EvaluationRunner((ExactMatchEvaluator(),)).run(
+            DATASET,
+            EXPERIMENT,
+            lambda example: BrokenAgent().invoke(
+                AgentRequest(
+                    messages=(
+                        ChatMessage(role="user", content=example.input["prompt"]),
+                    )
+                )
+            ),
+        )
+    assert isinstance(error.value.__cause__, RuntimeError)
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = run_generated_tests(project)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_rag_add_installs_transitive_requirements_once(tmp_path: Path) -> None:

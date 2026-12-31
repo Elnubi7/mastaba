@@ -25,6 +25,7 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
                     "core",
                     "llm",
                     "prompts",
+                    "evaluation",
                     "rag",
                     "tool-registry",
                     "agent",
@@ -71,6 +72,17 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "src/my_ai_project/llm/providers/__init__.py",
         "src/my_ai_project/prompts/__init__.py",
         "src/my_ai_project/prompts/definitions.py",
+        "src/my_ai_project/evaluation/__init__.py",
+        "src/my_ai_project/evaluation/contracts.py",
+        "src/my_ai_project/evaluation/datasets.py",
+        "src/my_ai_project/evaluation/errors.py",
+        "src/my_ai_project/evaluation/evaluators.py",
+        "src/my_ai_project/evaluation/experiments.py",
+        "src/my_ai_project/evaluation/metrics.py",
+        "src/my_ai_project/evaluation/runner.py",
+        "evals/datasets/smoke.json",
+        "evals/experiments/smoke.json",
+        "evals/run_example.py",
         "src/my_ai_project/rag/__init__.py",
         "src/my_ai_project/rag/contracts.py",
         "src/my_ai_project/rag/postgres.py",
@@ -94,6 +106,7 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         "tests/test_observability.py",
         "tests/test_llm.py",
         "tests/test_prompts.py",
+        "tests/test_evaluation.py",
         "tests/test_rag.py",
         "tests/test_agent.py",
         "tests/test_tools.py",
@@ -105,13 +118,13 @@ def test_init_generates_and_runs_application_foundation(tmp_path: Path) -> None:
         ".agents/skills/llm-engineering/SKILL.md",
         ".agents/skills/agent-engineering/SKILL.md",
         ".agents/skills/testing-quality-engineering/SKILL.md",
+        ".agents/skills/write-eval/SKILL.md",
     }
     assert expected_files <= {
         path.relative_to(destination).as_posix()
         for path in destination.rglob("*")
         if path.is_file()
     }
-    assert not (destination / ".agents/skills/write-eval").exists()
 
     for generated_file in destination.rglob("*"):
         if generated_file.is_file():

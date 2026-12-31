@@ -40,6 +40,9 @@ packages = ["src/mastaba"]
 [tool.hatch.build.targets.wheel.force-include]
 ".agents/skills" = "mastaba/_skills"
 
+[tool.hatch.build.targets.sdist]
+exclude = ["uv.lock", "scripts/"]
+
 [tool.hatch.build.targets.sdist.force-include]
 ".agents/skills" = ".agents/skills"
 

@@ -50,7 +50,6 @@ COMMON_FILES = (
     "alembic/env.py",
     "alembic/script.py.mako",
     "compose.yaml",
-    "evals/README.md",
     "pyproject.toml",
     "src/@PACKAGE@/__init__.py",
     "src/@PACKAGE@/api/__init__.py",
@@ -182,6 +181,46 @@ COMPONENTS: dict[str, Component] = {
         skills=("llm-engineering", "testing-quality-engineering"),
         documentation=(
             "Prompt definitions are versioned and validate required template values.",
+        ),
+    ),
+    "evaluation": Component(
+        name="evaluation",
+        description=(
+            "Deterministic, provider-independent evaluation datasets, metrics, "
+            "experiments, and runs."
+        ),
+        requires=("core",),
+        dependencies=(),
+        source_files=(
+            "src/@PACKAGE@/evaluation/__init__.py",
+            "src/@PACKAGE@/evaluation/contracts.py",
+            "src/@PACKAGE@/evaluation/datasets.py",
+            "src/@PACKAGE@/evaluation/errors.py",
+            "src/@PACKAGE@/evaluation/evaluators.py",
+            "src/@PACKAGE@/evaluation/experiments.py",
+            "src/@PACKAGE@/evaluation/metrics.py",
+            "src/@PACKAGE@/evaluation/runner.py",
+            "evals/run_example.py",
+        ),
+        test_files=("tests/test_evaluation.py",),
+        configuration_files=(
+            "pyproject.toml",
+            "README.md",
+            "evals/README.md",
+            "evals/datasets/smoke.json",
+            "evals/experiments/smoke.json",
+        ),
+        environment=(),
+        migrations=(),
+        skills=("write-eval", "testing-quality-engineering"),
+        documentation=(
+            "Run the deterministic starter experiment with "
+            "`uv run python evals/run_example.py`. No model or database is required.",
+        ),
+        configuration_docs=(
+            "Evaluation experiments record dataset fingerprints, evaluator names, "
+            "seeds, and caller-supplied model or component parameters. Custom "
+            "predictor callables can wrap installed LLM, RAG, or Agent contracts.",
         ),
     ),
     "rag": Component(

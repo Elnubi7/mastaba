@@ -2,7 +2,11 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -41,3 +45,27 @@ jobs:
 
       - name: Check Ruff formatting
         run: uv run ruff format --check .
+
+      - name: Validate installed wheel and generated project matrix
+        run: uv run python scripts/validate_distribution.py wheel-matrix
+
+  sdist:
+    name: sdist to wheel on Ubuntu with Python 3.11
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install build tooling
+        run: uv sync --all-groups
+
+      - name: Validate extracted sdist wheel
+        run: uv run python scripts/validate_distribution.py sdist

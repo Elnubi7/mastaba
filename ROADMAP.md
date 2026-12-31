@@ -43,9 +43,13 @@ the component registry associates generated files, tests, dependencies,
 environment keys, migrations, and skills. Component selection and in-place
 addition expose a deduplicated skill set and preserve conflicting user files.
 
-**Remaining deliverable:** a small evaluation example. Skills integration must
-pass the existing Ubuntu, Windows, and macOS CI matrix before cross-platform
-support for this milestone is claimed.
+**Evaluation milestone (implemented locally; validation and CI pending):** an
+optional, provider-independent evaluation component adds typed dataset,
+evaluator, metric, experiment, and run contracts; bounded JSON dataset loading;
+an in-memory runner; a deterministic offline example; and the existing
+`write-eval` skill. It does not require LLM, RAG, Agent, a database, or another
+runtime dependency. Cross-platform support for this milestone will be claimed
+only after the Ubuntu, Windows, and macOS CI jobs pass.
 
 **Acceptance:** providers are selected through the shared interfaces, secrets
 come from environment-backed settings, embedding compatibility is explicit,
