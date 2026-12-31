@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 
 from mastaba import __version__
 from mastaba.cli import app
+from mastaba.components import COMPONENTS
 
 runner = CliRunner()
 
@@ -110,6 +111,21 @@ def test_init_help_describes_core_only_default() -> None:
     result = runner.invoke(app, ["init", "--help"])
 
     assert result.exit_code == 0
+    assert "defaults to Core only" in result.output
+
+
+def test_add_help_lists_registered_components() -> None:
+    result = runner.invoke(app, ["add", "--help"])
+
+    assert result.exit_code == 0
+    assert all(component in result.output for component in COMPONENTS)
+
+
+def test_init_help_lists_registered_components() -> None:
+    result = runner.invoke(app, ["init", "--help"])
+
+    assert result.exit_code == 0
+    assert all(component in result.output for component in COMPONENTS)
     assert "defaults to Core only" in result.output
 
 

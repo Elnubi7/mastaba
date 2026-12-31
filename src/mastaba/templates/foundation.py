@@ -1783,6 +1783,454 @@ def get_prompt(key: str) -> PromptDefinition:
     except KeyError as error:
         raise ValueError(f"Unknown prompt: {key}") from error
 ''',
+    "src/@PACKAGE@/evaluation/__init__.py": '''"""Evaluation package."""
+
+from @PACKAGE@.evaluation.contracts import DatasetSource
+from @PACKAGE@.evaluation.datasets import JsonDataset
+from @PACKAGE@.evaluation.evaluators import ExactMatchEvaluator
+from @PACKAGE@.evaluation.experiments import (
+    ExperimentConfig,
+    load_experiment,
+)
+from @PACKAGE@.evaluation.runner import EvaluationRunner
+
+__all__ = [
+    "DatasetSource",
+    "EvaluationRunner",
+    "ExactMatchEvaluator",
+    "ExperimentConfig",
+    "JsonDataset",
+    "load_experiment",
+]
+''',
+    "src/@PACKAGE@/evaluation/errors.py": '''"""Evaluation errors."""
+
+
+class EvaluationError(RuntimeError):
+    """Base error for evaluation operations."""
+
+
+class DatasetLoadError(EvaluationError):
+    """Raised when a dataset or experiment file is invalid or too large."""
+
+
+class EvaluationRunError(EvaluationError):
+    """Raised when prediction or evaluation fails for a dataset example."""
+''',
+    "src/@PACKAGE@/evaluation/contracts.py": '''"""Contracts."""
+
+from typing import Any, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class EvaluationExample(BaseModel):
+    """One input, expected value, and optional provenance record."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str = Field(min_length=1)
+    input: Any
+    expected: Any
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def nonblank_id(self) -> "EvaluationExample":
+        if not self.id.strip():
+            raise ValueError("evaluation example id must not be blank")
+        return self
+
+
+class EvaluationDataset(BaseModel):
+    """Named, versioned collection of examples."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    examples: tuple[EvaluationExample, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_example_ids(self) -> "EvaluationDataset":
+        if not self.name.strip() or not self.version.strip():
+            raise ValueError("dataset name and version must not be blank")
+        ids = [example.id for example in self.examples]
+        if len(ids) != len(set(ids)):
+            raise ValueError("evaluation example ids must be unique")
+        return self
+
+
+class DatasetSource(Protocol):
+    """Interface implemented by JSON, fixture, or application dataset loaders."""
+
+    def load(self) -> EvaluationDataset: ...
+
+
+class MetricResult(BaseModel):
+    """Normalized score in the inclusive range [0, 1]."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    score: float = Field(ge=0, le=1, allow_inf_nan=False)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def nonblank_name(self) -> "MetricResult":
+        if not self.name.strip():
+            raise ValueError("metric name must not be blank")
+        return self
+
+
+class MetricSummary(BaseModel):
+    """Aggregate scores for one metric across examples that produced it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    count: int = Field(ge=1)
+    mean: float = Field(ge=0, le=1, allow_inf_nan=False)
+    minimum: float = Field(ge=0, le=1, allow_inf_nan=False)
+    maximum: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class ExampleResult(BaseModel):
+    """Prediction and metric results for one example."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    example_id: str
+    output: Any
+    metrics: tuple[MetricResult, ...] = Field(min_length=1)
+
+
+class Evaluator(Protocol):
+    """Deterministic or model-backed logic that scores one example output."""
+
+    @property
+    def name(self) -> str: ...
+
+    def evaluate(
+        self, example: EvaluationExample, output: Any
+    ) -> tuple[MetricResult, ...]: ...
+''',
+    "src/@PACKAGE@/evaluation/datasets.py": '''"""Bounded UTF-8 JSON dataset loading."""
+
+import hashlib
+import json
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from @PACKAGE@.evaluation.contracts import EvaluationDataset
+from @PACKAGE@.evaluation.errors import DatasetLoadError
+
+DEFAULT_MAX_DATASET_BYTES = 5_000_000
+
+
+class JsonDataset:
+    """Load one versioned JSON dataset without unbounded file reads."""
+
+    def __init__(self, path: Path, max_bytes: int = DEFAULT_MAX_DATASET_BYTES) -> None:
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+        self.path = Path(path)
+        self.max_bytes = max_bytes
+
+    def load(self) -> EvaluationDataset:
+        """Read, decode, and validate a dataset, reporting a stable fingerprint."""
+        try:
+            with self.path.open("rb") as source:
+                payload = source.read(self.max_bytes + 1)
+        except OSError as error:
+            raise DatasetLoadError(f"cannot read dataset {self.path}") from error
+        if len(payload) > self.max_bytes:
+            raise DatasetLoadError(
+                f"dataset exceeds the {self.max_bytes}-byte limit: {self.path}"
+            )
+        try:
+            value = json.loads(payload.decode("utf-8"))
+            return EvaluationDataset.model_validate(value)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as error:
+            raise DatasetLoadError(f"dataset is invalid: {self.path}") from error
+
+
+def dataset_fingerprint(dataset: EvaluationDataset) -> str:
+    """Hash the canonical dataset data for reproducible run records."""
+    canonical = json.dumps(
+        dataset.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+''',
+    "src/@PACKAGE@/evaluation/metrics.py": '''"""Metrics."""
+
+from typing import Any
+
+from @PACKAGE@.evaluation.contracts import (
+    EvaluationExample,
+    MetricResult,
+)
+
+
+class ExactMatchEvaluator:
+    """Score equality between an example's expected value and prediction."""
+
+    name = "exact_match"
+
+    def evaluate(
+        self, example: EvaluationExample, output: Any
+    ) -> tuple[MetricResult, ...]:
+        matched = output == example.expected
+        return (
+            MetricResult(
+                name=self.name,
+                score=1.0 if matched else 0.0,
+                details={"matched": matched},
+            ),
+        )
+''',
+    "src/@PACKAGE@/evaluation/evaluators.py": '''"""Evaluators."""
+
+from @PACKAGE@.evaluation.contracts import Evaluator
+from @PACKAGE@.evaluation.metrics import ExactMatchEvaluator
+
+__all__ = ["Evaluator", "ExactMatchEvaluator"]
+''',
+    "src/@PACKAGE@/evaluation/experiments.py": '''"""Experiment configurations."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from @PACKAGE@.evaluation.errors import DatasetLoadError
+
+
+class ExperimentConfig(BaseModel):
+    """Inputs needed to identify and repeat an evaluation setup."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    evaluators: tuple[str, ...] = Field(min_length=1)
+    seed: int | None = None
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def unique_evaluators(self) -> "ExperimentConfig":
+        if not self.name.strip() or not self.version.strip():
+            raise ValueError("experiment name and version must not be blank")
+        if any(not name.strip() for name in self.evaluators):
+            raise ValueError("experiment evaluator names must not be blank")
+        if len(self.evaluators) != len(set(self.evaluators)):
+            raise ValueError("experiment evaluator names must be unique")
+        return self
+
+
+def load_experiment(path: Path) -> ExperimentConfig:
+    """Load an experiment definition from a UTF-8 JSON file."""
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        return ExperimentConfig.model_validate(value)
+    except (
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValidationError,
+    ) as error:
+        raise DatasetLoadError(
+            f"experiment configuration is invalid: {path}"
+        ) from error
+''',
+    "src/@PACKAGE@/evaluation/runner.py": '''"""Evaluation runner."""
+
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from @PACKAGE@.evaluation.contracts import (
+    EvaluationDataset,
+    EvaluationExample,
+    Evaluator,
+    ExampleResult,
+    MetricResult,
+    MetricSummary,
+)
+from @PACKAGE@.evaluation.datasets import dataset_fingerprint
+from @PACKAGE@.evaluation.errors import EvaluationRunError
+from @PACKAGE@.evaluation.experiments import ExperimentConfig
+
+Predictor = Callable[[EvaluationExample], Any]
+
+
+class EvaluationRun(BaseModel):
+    """Structured results plus the exact experiment and dataset identity."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    experiment: ExperimentConfig
+    dataset_name: str
+    dataset_version: str
+    dataset_fingerprint: str
+    evaluator_names: tuple[str, ...]
+    cases: tuple[ExampleResult, ...]
+    summaries: tuple[MetricSummary, ...]
+
+
+class EvaluationRunner:
+    """Apply a predictor and evaluators without owning model or data access."""
+
+    def __init__(self, evaluators: Sequence[Evaluator]) -> None:
+        if not evaluators:
+            raise ValueError("at least one evaluator is required")
+        names = tuple(evaluator.name for evaluator in evaluators)
+        if any(not name.strip() for name in names):
+            raise ValueError("evaluator names must not be blank")
+        if len(names) != len(set(names)):
+            raise ValueError("evaluator names must be unique")
+        self._evaluators = tuple(evaluators)
+        self._names = names
+
+    def run(
+        self,
+        dataset: EvaluationDataset,
+        experiment: ExperimentConfig,
+        predictor: Predictor,
+    ) -> EvaluationRun:
+        """Execute examples in order and aggregate normalized scores."""
+        if self._names != experiment.evaluators:
+            raise EvaluationRunError(
+                "configured evaluator names do not match the experiment"
+            )
+
+        cases: list[ExampleResult] = []
+        score_values: dict[str, list[float]] = defaultdict(list)
+        for example in dataset.examples:
+            try:
+                output = predictor(example)
+            except Exception as error:
+                raise EvaluationRunError(
+                    f"prediction failed for example {example.id!r}"
+                ) from error
+
+            results: list[MetricResult] = []
+            for evaluator in self._evaluators:
+                try:
+                    evaluator_results = tuple(evaluator.evaluate(example, output))
+                except Exception as error:
+                    raise EvaluationRunError(
+                        f"evaluator {evaluator.name!r} failed for "
+                        f"example {example.id!r}"
+                    ) from error
+                if not evaluator_results:
+                    raise EvaluationRunError(
+                        f"evaluator {evaluator.name!r} returned no metrics for "
+                        f"example {example.id!r}"
+                    )
+                if any(
+                    not isinstance(result, MetricResult) for result in evaluator_results
+                ):
+                    raise EvaluationRunError(
+                        f"evaluator {evaluator.name!r} returned an invalid metric "
+                        f"result for example {example.id!r}; expected MetricResult"
+                    )
+                results.extend(evaluator_results)
+
+            names = [result.name for result in results]
+            if len(names) != len(set(names)):
+                raise EvaluationRunError(
+                    f"duplicate metric names for example {example.id!r}"
+                )
+            for result in results:
+                score_values[result.name].append(result.score)
+            cases.append(
+                ExampleResult(
+                    example_id=example.id,
+                    output=output,
+                    metrics=tuple(results),
+                )
+            )
+
+        summaries = tuple(
+            MetricSummary(
+                name=name,
+                count=len(values),
+                mean=sum(values) / len(values),
+                minimum=min(values),
+                maximum=max(values),
+            )
+            for name, values in sorted(score_values.items())
+        )
+        return EvaluationRun(
+            experiment=experiment,
+            dataset_name=dataset.name,
+            dataset_version=dataset.version,
+            dataset_fingerprint=dataset_fingerprint(dataset),
+            evaluator_names=self._names,
+            cases=tuple(cases),
+            summaries=summaries,
+        )
+''',
+    "evals/datasets/smoke.json": '''{
+  "name": "smoke",
+  "version": "1",
+  "examples": [
+    {
+      "id": "exact-response",
+      "input": {"prompt": "Reply with the single word mastaba."},
+      "expected": "mastaba",
+      "metadata": {"category": "smoke"}
+    }
+  ]
+}
+''',
+    "evals/experiments/smoke.json": '''{
+  "name": "smoke-exact-match",
+  "version": "1",
+  "evaluators": ["exact_match"],
+  "seed": 0,
+  "parameters": {"predictor": "deterministic example"}
+}
+''',
+    "evals/run_example.py": '''"""Run the offline deterministic evaluation example."""
+
+from pathlib import Path
+
+from @PACKAGE@.evaluation.contracts import EvaluationExample
+from @PACKAGE@.evaluation.datasets import JsonDataset
+from @PACKAGE@.evaluation.evaluators import ExactMatchEvaluator
+from @PACKAGE@.evaluation.experiments import load_experiment
+from @PACKAGE@.evaluation.runner import EvaluationRunner
+
+ROOT = Path(__file__).resolve().parent
+
+
+def predict(_example: EvaluationExample) -> str:
+    """Replace this deterministic smoke predictor with application behavior."""
+    return "mastaba"
+
+
+def main() -> None:
+    dataset = JsonDataset(ROOT / "datasets" / "smoke.json").load()
+    experiment = load_experiment(ROOT / "experiments" / "smoke.json")
+    run = EvaluationRunner((ExactMatchEvaluator(),)).run(
+        dataset,
+        experiment,
+        predict,
+    )
+    print(run.model_dump_json(indent=2))
+
+
+if __name__ == "__main__":
+    main()
+''',
     "src/@PACKAGE@/core/observability.py": '''"""Optional observability hook."""
 
 from collections.abc import Callable
@@ -1994,7 +2442,10 @@ def test_database_engine_configuration_is_lazy() -> None:
 ''',
     "tests/test_observability.py": '''"""The hook does not need an external service."""
 
-from @PACKAGE@.core.observability import emit_observation, set_observability_hook
+from @PACKAGE@.core.observability import (
+    emit_observation,
+    set_observability_hook,
+)
 
 
 def test_observability_is_disabled_by_default() -> None:
@@ -2220,6 +2671,206 @@ def test_prompt_reports_missing_variables() -> None:
 def test_prompt_reports_unknown_key() -> None:
     with pytest.raises(ValueError, match="Unknown prompt"):
         get_prompt("missing.v1")
+''',
+    "tests/test_evaluation.py": '''"""Evaluation contracts and runner tests."""
+
+import json
+
+import pytest
+
+from @PACKAGE@.evaluation.contracts import (
+    EvaluationDataset,
+    EvaluationExample,
+    MetricResult,
+)
+from @PACKAGE@.evaluation.datasets import (
+    JsonDataset,
+    dataset_fingerprint,
+)
+from @PACKAGE@.evaluation.errors import (
+    DatasetLoadError,
+    EvaluationRunError,
+)
+from @PACKAGE@.evaluation.evaluators import ExactMatchEvaluator
+from @PACKAGE@.evaluation.experiments import (
+    ExperimentConfig,
+    load_experiment,
+)
+from @PACKAGE@.evaluation.runner import EvaluationRunner
+
+
+def sample_dataset() -> EvaluationDataset:
+    return EvaluationDataset(
+        name="sample",
+        version="1",
+        examples=(
+            EvaluationExample(id="one", input={"prompt": "a"}, expected="yes"),
+            EvaluationExample(id="two", input={"prompt": "b"}, expected="no"),
+        ),
+    )
+
+
+def sample_experiment() -> ExperimentConfig:
+    return ExperimentConfig(
+        name="sample-experiment",
+        version="1",
+        evaluators=("exact_match",),
+        seed=17,
+        parameters={"provider": "fake", "model": "fixed"},
+    )
+
+
+def test_dataset_loads_utf8_and_fingerprints_canonical_data(tmp_path) -> None:
+    path = tmp_path / "dataset.json"
+    path.write_text(
+        json.dumps(sample_dataset().model_dump(mode="json"), ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    loaded = JsonDataset(path).load()
+
+    assert loaded == sample_dataset()
+    assert len(dataset_fingerprint(loaded)) == 64
+    assert dataset_fingerprint(loaded) == dataset_fingerprint(sample_dataset())
+
+
+def test_dataset_rejects_duplicates_invalid_json_and_oversized_input(tmp_path) -> None:
+    example = EvaluationExample(id="same", input="x", expected="y")
+    with pytest.raises(ValueError, match="ids must be unique"):
+        EvaluationDataset(name="bad", version="1", examples=(example, example))
+
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text("not json", encoding="utf-8")
+    with pytest.raises(DatasetLoadError, match="dataset is invalid"):
+        JsonDataset(invalid).load()
+
+    with pytest.raises(DatasetLoadError, match="byte limit"):
+        JsonDataset(invalid, max_bytes=2).load()
+
+    with pytest.raises(ValueError, match="at least 1 item"):
+        EvaluationDataset(name="empty", version="1", examples=())
+
+
+def test_dataset_reports_invalid_utf8(tmp_path) -> None:
+    path = tmp_path / "invalid-encoding.json"
+    path.write_bytes(b"\\xff")
+
+    with pytest.raises(DatasetLoadError, match="dataset is invalid"):
+        JsonDataset(path).load()
+
+
+def test_runner_records_cases_and_aggregates_metrics() -> None:
+    run = EvaluationRunner((ExactMatchEvaluator(),)).run(
+        sample_dataset(), sample_experiment(), lambda example: "yes"
+    )
+
+    assert run.dataset_name == "sample"
+    assert run.experiment.seed == 17
+    assert [case.example_id for case in run.cases] == ["one", "two"]
+    assert run.summaries[0].name == "exact_match"
+    assert run.summaries[0].count == 2
+    assert run.summaries[0].mean == 0.5
+    assert run.model_dump(mode="json")["cases"][0]["output"] == "yes"
+
+
+def test_runner_is_repeatable_for_identical_deterministic_inputs() -> None:
+    runner = EvaluationRunner((ExactMatchEvaluator(),))
+    dataset = sample_dataset()
+    experiment = sample_experiment()
+
+    def predictor(example):
+        return example.expected
+
+    first = runner.run(dataset, experiment, predictor)
+    second = runner.run(dataset, experiment, predictor)
+
+    assert first == second
+    assert first.summaries[0].mean == 1.0
+
+
+def test_experiment_loads_versioned_json_and_rejects_duplicate_evaluators(
+    tmp_path,
+) -> None:
+    path = tmp_path / "experiment.json"
+    path.write_text(
+        '{"name":"sample","version":"1","evaluators":["exact_match"],"seed":17}',
+        encoding="utf-8",
+    )
+    loaded = load_experiment(path)
+    assert loaded.name == "sample"
+    assert loaded.evaluators == ("exact_match",)
+    assert loaded.seed == 17
+
+    path.write_text(
+        '{"name":"bad","version":"1","evaluators":["same","same"]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetLoadError, match="experiment configuration is invalid"):
+        load_experiment(path)
+
+    with pytest.raises(ValueError, match="must not be blank"):
+        ExperimentConfig(name=" ", version="1", evaluators=("exact_match",))
+
+
+def test_runner_wraps_predictor_and_evaluator_failures() -> None:
+    runner = EvaluationRunner((ExactMatchEvaluator(),))
+    with pytest.raises(EvaluationRunError, match="prediction failed"):
+        runner.run(sample_dataset(), sample_experiment(), lambda _: 1 / 0)
+
+    class BrokenEvaluator:
+        name = "broken"
+
+        def evaluate(self, example, output):
+            raise RuntimeError("private evaluator details")
+
+    experiment = ExperimentConfig(
+        name="broken-experiment", version="1", evaluators=("broken",)
+    )
+    with pytest.raises(EvaluationRunError, match="evaluator 'broken' failed"):
+        EvaluationRunner((BrokenEvaluator(),)).run(
+            sample_dataset(), experiment, lambda _: "ok"
+        )
+
+
+def test_runner_rejects_mismatched_or_empty_metric_results() -> None:
+    with pytest.raises(EvaluationRunError, match="do not match"):
+        EvaluationRunner((ExactMatchEvaluator(),)).run(
+            sample_dataset(),
+            ExperimentConfig(name="wrong", version="1", evaluators=("other",)),
+            lambda _: "ok",
+        )
+
+    class EmptyEvaluator:
+        name = "empty"
+
+        def evaluate(self, example, output):
+            return ()
+
+    with pytest.raises(EvaluationRunError, match="returned no metrics"):
+        EvaluationRunner((EmptyEvaluator(),)).run(
+            sample_dataset(),
+            ExperimentConfig(name="empty", version="1", evaluators=("empty",)),
+            lambda _: "ok",
+        )
+
+
+def test_runner_reports_invalid_evaluator_metric_output() -> None:
+    class InvalidEvaluator:
+        name = "invalid"
+
+        def evaluate(self, example, output):
+            return ({"name": "score", "score": 1.0},)
+
+    experiment = ExperimentConfig(name="invalid", version="1", evaluators=("invalid",))
+    with pytest.raises(EvaluationRunError, match="expected MetricResult"):
+        EvaluationRunner((InvalidEvaluator(),)).run(
+            sample_dataset(), experiment, lambda _: "ok"
+        )
+
+
+def test_metric_contract_rejects_scores_outside_normalized_range() -> None:
+    with pytest.raises(ValueError):
+        MetricResult(name="invalid", score=1.5)
 ''',
     "tests/test_rag.py": '''"""Deterministic document ingestion and retrieval tests."""
 
@@ -2516,7 +3167,12 @@ from @PACKAGE@.agents.config import AgentConfig, validate_agent_config
 from @PACKAGE@.agents.contracts import AgentRequest
 from @PACKAGE@.agents.errors import AgentExecutionError, AgentStepLimitError
 from @PACKAGE@.agents.runner import AgentRunner, build_agent_graph
-from @PACKAGE@.llm.contracts import ChatMessage, ChatRequest, ChatResponse, ToolCall
+from @PACKAGE@.llm.contracts import (
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    ToolCall,
+)
 from @PACKAGE@.tools.builtins import create_default_tool_registry
 from @PACKAGE@.tools.errors import ToolExecutionError
 from @PACKAGE@.tools.registry import ToolRegistry
@@ -2854,10 +3510,80 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("document_chunks")
 ''',
-    "evals/README.md": '''# Evaluations
+    "evals/README.md": '''# Evaluation experiments
 
-Add deterministic evaluation datasets here when AI components are introduced.
-Keep ordinary tests independent of live provider calls.
+The optional `evaluation` component uses the source package in
+`src/@PACKAGE@/evaluation/` and keeps JSON datasets and experiment definitions
+in this directory. Run the deterministic starter with:
+
+~~~text
+uv run python evals/run_example.py
+~~~
+
+## Dataset and experiment files
+
+Add versioned JSON under `datasets/`. Each example has a unique `id`, structured
+`input`, required `expected` value, and optional `metadata`. The loader validates
+the schema and caps each file at 5 MB. Add a matching JSON experiment under
+`experiments/` with `name`, `version`, evaluator names, optional `seed`, and
+caller-supplied `parameters` such as provider and model identifiers.
+
+The runner records the canonical dataset fingerprint, experiment configuration,
+per-example outputs, metric details, and aggregate count, mean, minimum, and
+maximum. It does not seed global state, make network calls, or persist results;
+make a predictor honor a configured seed where reproducibility needs it.
+
+## Evaluators and metrics
+
+Implement the `Evaluator` protocol in `evaluation/contracts.py`. Return one or
+more `MetricResult` objects with a stable name, a normalized score in `[0, 1]`,
+and structured details. `ExactMatchEvaluator` in `evaluation/metrics.py` is a
+small deterministic example. Keep each evaluator focused and explain score
+meaning in its name or details. Add fixed-input tests for expected and failing
+cases; keep live-model evaluations separate from ordinary tests.
+
+## Integrate installed AI components
+
+The runner accepts a predictor callable and therefore does not require LLM,
+RAG, or Agent. When a component is installed, wrap its existing contract:
+
+~~~python
+def predict_with_chat(example):
+    request = ChatRequest(
+        messages=(ChatMessage(role="user", content=example.input["prompt"]),)
+    )
+    return chat_client.complete(request).content
+
+
+def predict_with_retriever(example):
+    documents = retriever.retrieve(example.input["query"])
+    return [document.text for document in documents]
+
+
+def predict_with_agent(example):
+    request = AgentRequest(
+        messages=(ChatMessage(role="user", content=example.input["prompt"]),)
+    )
+    return agent_runner.invoke(request).response
+~~~
+
+For structured chat output, call `ChatClient.complete_structured(request,
+schema)` and return the validated model or a JSON-compatible `model_dump()` from
+it. For retrieval metrics, keep the `RetrievedDocument` values so a custom
+evaluator can compare document IDs and scores in rank order, including an empty
+result list. For agent execution metrics, pass through the `AgentResponse` to
+inspect its final response, message trace, and `tool_call_count`; unwrap
+`.response` when the metric only measures final text. A tool invoked directly
+through `ToolRegistry.execute` returns its validated text output.
+
+Import matching request and message types from the installed component. Keep
+these adapters in the application or experiment entrypoint; do not add provider,
+retrieval, or agent dependencies to Evaluation itself.
+
+For repeatable experiments, version the dataset and experiment JSON files,
+record every behavior-affecting parameter, and inspect per-example metric
+details alongside aggregate means. Add regression tests with fixed predictors
+before introducing any optional live-model evaluation workflow.
 ''',
 }
 # fmt: on

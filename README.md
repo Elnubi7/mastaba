@@ -37,6 +37,7 @@ components explicitly or add them later:
 uvx mastaba init my-project
 uvx mastaba init rag-project --component rag
 uvx mastaba add rag --project ./my-project
+uvx mastaba add evaluation --project ./my-project
 ~~~
 
 The component registry records dependency requirements, source and test files,
@@ -54,6 +55,7 @@ after adding a component.
 | RAG | `add-rag-source`, `llm-engineering`, `database-engineering`, `testing-quality-engineering` |
 | Agent | `agent-engineering`, `llm-engineering`, `testing-quality-engineering` |
 | Tool Registry | `add-tool`, `agent-engineering`, `testing-quality-engineering` |
+| Evaluation | `write-eval`, `testing-quality-engineering` |
 
 Skills are copied once into the generated project's shared `.agents/skills/`
 directory. Mastaba does not edit coding-agent settings or claim support for
@@ -61,6 +63,11 @@ agents that do not recognize that directory; developers can point another
 agent to the relevant `SKILL.md` when its workflow allows it. Existing custom
 skill files are never replaced. Shared dependencies and skills are deduplicated
 through the component registry.
+
+Evaluation is independent of LLM, RAG, and Agent. Its generated `evals/`
+directory contains a versioned JSON dataset, experiment configuration, usage
+guide, and offline smoke runner. See the generated `evals/README.md` for
+predictor examples using the existing chat, retriever, and agent interfaces.
 
 To extend the registry, add a `Component` entry in `src/mastaba/components.py`
 and list its actual template paths, tests, versioned dependencies, environment

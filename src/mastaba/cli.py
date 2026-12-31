@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from mastaba import __version__
-from mastaba.components import ComponentError
+from mastaba.components import COMPONENTS, ComponentError
 from mastaba.project import (
     DestinationExistsError,
     ProjectNameError,
@@ -66,7 +66,10 @@ def init(
         typer.Option(
             "--component",
             "-c",
-            help="Component to include (repeatable); defaults to Core only.",
+            help=(
+                "Component to include (repeatable); defaults to Core only. "
+                f"Available: {', '.join(COMPONENTS)}."
+            ),
         ),
     ] = None,
 ) -> None:
@@ -93,9 +96,7 @@ def init(
 def add(
     component: Annotated[
         str,
-        typer.Argument(
-            help="Component to add: llm, prompts, rag, tool-registry, or agent."
-        ),
+        typer.Argument(help=f"Component to add: {', '.join(COMPONENTS)}."),
     ],
     project: Annotated[
         Path | None,
