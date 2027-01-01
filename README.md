@@ -5,9 +5,27 @@ engineering applications, with project architecture and agent skills.
 
 ## Install and initialize
 
-Install [uv](https://docs.astral.sh/uv/), then create a project:
+Mastaba requires Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+using the command for your platform, then run Mastaba with `uvx`.
 
-~~~text
+Windows PowerShell:
+
+~~~powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+uvx mastaba init my-project
+~~~
+
+Linux, including WSL:
+
+~~~sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uvx mastaba init my-project
+~~~
+
+macOS:
+
+~~~sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
 uvx mastaba init my-project
 ~~~
 
@@ -19,6 +37,8 @@ uvx mastaba init my-project --destination ./work/my-project
 
 Mastaba validates portable project names and does not overwrite an existing
 destination. The generated app setup and run instructions are in its README.
+Its PostgreSQL development service uses Docker Compose; see [Docker setup and
+troubleshooting](docs/docker.md).
 
 ## Agent skills
 
@@ -72,14 +92,10 @@ their component closure.
 
 ## Development
 
-~~~text
-uv sync --all-groups
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-~~~
-
 See the [public roadmap](ROADMAP.md) for completed work and planned milestones.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and verified
+checks, and [release instructions](docs/release.md) for package metadata and
+PyPI publishing preparation.
 
 ## License
 
