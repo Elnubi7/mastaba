@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "mastaba"
 version = "0.1.0"
 description = "A Python CLI for generating AI engineering project foundations"
+readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
